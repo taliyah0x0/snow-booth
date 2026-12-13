@@ -306,17 +306,16 @@ summary{cursor:pointer;color:var(--ink);font-weight:700;min-height:32px}
     <label class="chk"><input type="checkbox" id="incSt" checked> Include stickers</label>
     <label class="chk"><input type="checkbox" id="incDr" checked> Include drawing</label>
     <label class="chk"><input type="checkbox" id="incCap" checked> Include caption</label>
-    <label class="chk"><input type="checkbox" id="soft" checked> Soften edges slightly</label>
+    <label class="chk"><input type="checkbox" id="soft"> Soften edges slightly</label>
     <div class="grid2">
       <label class="lbl">Width (mm)<input type="number" id="wmm" value="54" min="25" max="150" step="1"></label>
-      <label class="lbl">Detail (mm/pt)<select id="res"><option>0.2</option><option>0.25</option><option selected>0.3</option><option>0.4</option><option>0.5</option></select></label>
+      <label class="lbl">Detail (mm/pt)<select id="res"><option>0.1</option><option selected>0.15</option><option>0.2</option><option>0.3</option></select></label>
       <label class="lbl">Thinnest (mm)<input type="number" id="tmin" value="0.6" min="0.3" max="3" step="0.1"></label>
       <label class="lbl">Thickest (mm)<input type="number" id="tmax" value="3" min="1" max="8" step="0.1"></label>
     </div>
-    <div class="stats" id="stats">Building…</div>
     <button id="saveStl">Download STL</button>
     <details><summary>Printing tips</summary>
-      <p>Use white or natural PLA at 100% infill with 0.1–0.12 mm layers. Printing the strip standing upright gives the finest detail; flat on the bed works too and needs no supports. Hang it in a window or put an LED strip behind it.</p>
+      <p>Use white or natural PLA at 100% infill with 0.1–0.12 mm layers. Print lying flat on the bed with no supports. Hang it in a window or put an LED strip behind it.</p>
     </details>
     </div>
     <div class="sub" id="pmGlobe" hidden>
@@ -324,7 +323,7 @@ summary{cursor:pointer;color:var(--ink);font-weight:700;min-height:32px}
       <button id="gStl">Download STL</button>
       <button class="ghost" id="gPdf">Download print sheet (PDF)</button>
       <details><summary>Printing tips</summary>
-        <p>Print the base upright with supports under the hook only; 15–20% infill is plenty. Print the sheet at 100% on card stock, cut on the grey lines, and slide each white tab into its slot. Paint the decorations, or pause the print to swap filament colours.</p>
+        <p>Print the base upright with no supports, 15–20% infill should work. Print the sheet at 100% ideally with cardstock but regular A4 paper should also work, cut on the grey lines, and slide the white tab into its slot.</p>
       </details>
     </div>
     <p class="small" id="dlNote"></p>
@@ -843,27 +842,46 @@ $('#savePng').addEventListener('click',()=>{const c=mk(SW*2,SH*2),x=c.getContext
 
 /* ---------- lithophane ---------- */
 function lum(d,k){return(.299*d[k]+.587*d[k+1]+.114*d[k+2])/255}
+const LS=2,QW=SW*LS,QH=SH*LS;
+/* stretch each photo's tones to the full range (1st–99th percentile) */
+function stretchFrames(D){for(let i=0;i<4;i++){if(!S.raw[i])continue;const x0=MX*LS,y0=fy(i)*LS,w=FW*LS,h=FH*LS,hist=new Uint32Array(256);let n=0;
+    for(let y=y0;y<y0+h;y+=2)for(let x=x0;x<x0+w;x+=2){hist[Math.min(255,D[y*QW+x]*255|0)]++;n++}
+    let lo=0,hi=255,acc=0;for(let v=0;v<256;v++){acc+=hist[v];if(acc>=n*.01){lo=v;break}}acc=0;for(let v=255;v>=0;v--){acc+=hist[v];if(acc>=n*.01){hi=v;break}}
+    if(hi-lo<8)continue;const a=lo/255,sc=255/(hi-lo);for(let y=y0;y<y0+h;y++)for(let x=x0;x<x0+w;x++){const k=y*QW+x;D[k]=Math.min(1,Math.max(0,(D[k]-a)*sc))}}}
 function darkness(){
-  const mode=$('#mode').value,iS=$('#incSt').checked,iD=$('#incDr').checked,iC=$('#incCap').checked,D=new Float32Array(SW*SH).fill(1);
-  if(mode==='photo'){const c=mk(SW,SH),x=c.getContext('2d');renderStrip(x,{noStickers:!iS,noPaint:!iD,noCaption:!iC});
-    const d=x.getImageData(0,0,SW,SH).data;for(let k=0;k<SW*SH;k++)D[k]=1-lum(d,k*4);
+  const mode=$('#mode').value,iS=$('#incSt').checked,iD=$('#incDr').checked,iC=$('#incCap').checked,D=new Float32Array(QW*QH).fill(1);
+  if(mode==='photo'){const c=mk(QW,QH),x=c.getContext('2d');x.scale(LS,LS);renderStrip(x,{noStickers:!iS,noPaint:!iD,noCaption:!iC});
+    const d=x.getImageData(0,0,QW,QH).data;for(let k=0;k<QW*QH;k++)D[k]=1-lum(d,k*4);
+    /* stretch only the photo pixels, not paint or stickers drawn over them */
+    const raw=mk(QW,QH),rx=raw.getContext('2d');rx.scale(LS,LS);for(let i=0;i<4;i++)if(S.photos[i])rx.drawImage(S.photos[i],MX,fy(i),FW,FH);
+    const P=new Float32Array(QW*QH),rd=rx.getImageData(0,0,QW,QH).data;for(let k=0;k<QW*QH;k++)P[k]=1-lum(rd,k*4);stretchFrames(P);
+    for(let i=0;i<4;i++){if(!S.photos[i])continue;const x0=MX*LS,y0=fy(i)*LS;for(let y=y0;y<y0+FH*LS;y++)for(let xx=x0;xx<x0+FW*LS;xx++){const k=y*QW+xx,o=d[k*4],g=rd[k*4],same=Math.abs(o-g)<3&&Math.abs(d[k*4+1]-rd[k*4+1])<3&&Math.abs(d[k*4+2]-rd[k*4+2])<3;if(same)D[k]=P[k]}}
     return D}
-  for(let i=0;i<4;i++){const y0=fy(i);let md=null,pd=null;
-    if(S.masks[i])md=S.masks[i].getContext('2d').getImageData(0,0,FW,FH).data;
-    if(mode==='detail'&&S.raw[i]){const c=mk(FW,FH),x=c.getContext('2d');x.drawImage(S.raw[i],0,0,FW,FH);pd=x.getImageData(0,0,FW,FH).data}
-    for(let y=0;y<FH;y++)for(let x=0;x<FW;x++){const j=y*FW+x;let a=md?md[j*4+3]/255:0;let v=a;if(pd)v=a*(.38+.62*(1-lum(pd,j*4)));D[(y0+y)*SW+MX+x]=v}}
-  for(let y=FOOT+14;y<SH-24;y++)for(let x=MX;x<MX+FW;x++)D[y*SW+x]=0;
-  if(iS||iD||iC){const c=mk(SW,SH),x=c.getContext('2d');if(iS)S.stickers.forEach(st=>drawSticker(x,st));if(iD)S.paint.forEach(l=>x.drawImage(l.t,0,0));if(iC){x.font=capFont();x.textAlign='center';x.textBaseline='middle';x.fillStyle='#000';x.fillText(S.caption,SW/2,FOOT+92,FW-30)}
-    const d=x.getImageData(0,0,SW,SH).data;for(let k=0;k<SW*SH;k++){const a=d[k*4+3]/255;if(a>0)D[k]=Math.max(D[k],a)}}
-  if(iD){const hc=mk(SW,SH),hx=hc.getContext('2d');hx.imageSmoothingQuality='high';hx.drawImage(hL,0,0,SW,SH);const hd=hx.getImageData(0,0,SW,SH).data;for(let k=0;k<SW*SH;k++){const v=hd[k*4]/255;if(v>.02)D[k]=Math.max(D[k],.3+.7*v)}}
+  const fw=FW*LS,fh=FH*LS;
+  for(let i=0;i<4;i++){const y0=fy(i)*LS;let md=null,pd=null;
+    if(S.masks[i]){const c=mk(fw,fh),x=c.getContext('2d');x.drawImage(S.masks[i],0,0,fw,fh);md=x.getImageData(0,0,fw,fh).data}
+    if(mode==='detail'&&S.raw[i]){const c=mk(fw,fh),x=c.getContext('2d');x.drawImage(S.raw[i],0,0,fw,fh);pd=x.getImageData(0,0,fw,fh).data}
+    for(let y=0;y<fh;y++)for(let x=0;x<fw;x++){const j=y*fw+x;D[(y0+y)*QW+MX*LS+x]=pd?1-lum(pd,j*4):0}
+    if(pd)stretchFrames(D);
+    for(let y=0;y<fh;y++)for(let x=0;x<fw;x++){const j=y*fw+x,k=(y0+y)*QW+MX*LS+x,a=md?md[j*4+3]/255:0;D[k]=pd?a*(.3+.7*D[k]):a}}
+  for(let y=(FOOT+14)*LS;y<(SH-24)*LS;y++)for(let x=MX*LS;x<(MX+FW)*LS;x++)D[y*QW+x]=0;
+  if(iS||iD||iC){const c=mk(QW,QH),x=c.getContext('2d');x.scale(LS,LS);if(iS)S.stickers.forEach(st=>drawSticker(x,st));if(iD)S.paint.forEach(l=>x.drawImage(l.t,0,0));if(iC){x.font=capFont();x.textAlign='center';x.textBaseline='middle';x.fillStyle='#000';x.fillText(S.caption,SW/2,FOOT+92,FW-30)}
+    const d=x.getImageData(0,0,QW,QH).data;for(let k=0;k<QW*QH;k++){const a=d[k*4+3]/255;if(a>0)D[k]=Math.max(D[k],a)}}
+  if(iD){const hc=mk(QW,QH),hx=hc.getContext('2d');hx.imageSmoothingQuality='high';hx.drawImage(hL,0,0,QW,QH);const hd=hx.getImageData(0,0,QW,QH).data;for(let k=0;k<QW*QH;k++){const v=hd[k*4]/255;if(v>.02)D[k]=Math.max(D[k],.3+.7*v)}}
   return D}
+/* light fades roughly exponentially through PLA, so thickness follows -ln(brightness) to keep the tones even */
+const KT=1.3;
 function heightMap(){
-  const wmm=Math.min(150,Math.max(25,+$('#wmm').value||54)),r0=+$('#res').value;let tmin=+$('#tmin').value||.6,tmax=+$('#tmax').value||3;if(tmax<=tmin)tmax=tmin+.8;
+  const wmm=Math.min(150,Math.max(25,+$('#wmm').value||54)),r0=+$('#res').value||.15;let tmin=+$('#tmin').value||.6,tmax=+$('#tmax').value||3;if(tmax<=tmin)tmax=tmin+.8;
   const gw=Math.round(wmm/r0)+1,hmm=wmm*SH/SW,gh=Math.round(hmm/r0)+1,res=wmm/(gw-1),D=darkness(),h=new Float32Array(gw*gh);
-  const fx=(SW-1)/(gw-1),fyy=(SH-1)/(gh-1),rx=Math.max(0,Math.floor(fx/2)),ry=Math.max(0,Math.floor(fyy/2));
-  for(let gy=0;gy<gh;gy++){const cy=Math.round(gy*fyy);for(let gx=0;gx<gw;gx++){const cx=Math.round(gx*fx);let s=0,n=0;for(let y=Math.max(0,cy-ry);y<=Math.min(SH-1,cy+ry);y++)for(let x=Math.max(0,cx-rx);x<=Math.min(SW-1,cx+rx);x++){s+=D[y*SW+x];n++}h[gy*gw+gx]=s/n}}
+  const fx=(QW-1)/(gw-1),fyy=(QH-1)/(gh-1),rx=Math.max(0,Math.floor(fx/2)),ry=Math.max(0,Math.floor(fyy/2));
+  for(let gy=0;gy<gh;gy++){const cy=Math.round(gy*fyy);for(let gx=0;gx<gw;gx++){const cx=Math.round(gx*fx);let s=0,n=0;for(let y=Math.max(0,cy-ry);y<=Math.min(QH-1,cy+ry);y++)for(let x=Math.max(0,cx-rx);x<=Math.min(QW-1,cx+rx);x++){s+=D[y*QW+x];n++}h[gy*gw+gx]=s/n}}
+  /* gentle unsharp mask so faces and edges keep their shape once printed */
+  {const R=2,t=new Float32Array(h.length),b=new Float32Array(h.length);for(let y=0;y<gh;y++){let s=0;for(let x=-R;x<=R;x++)s+=h[y*gw+Math.min(gw-1,Math.max(0,x))];for(let x=0;x<gw;x++){t[y*gw+x]=s/(2*R+1);s+=h[y*gw+Math.min(gw-1,x+R+1)]-h[y*gw+Math.max(0,x-R)]}}
+    for(let x=0;x<gw;x++){let s=0;for(let y=-R;y<=R;y++)s+=t[Math.min(gh-1,Math.max(0,y))*gw+x];for(let y=0;y<gh;y++){b[y*gw+x]=s/(2*R+1);s+=t[Math.min(gh-1,y+R+1)*gw+x]-t[Math.max(0,y-R)*gw+x]}}
+    for(let k=0;k<h.length;k++)h[k]=Math.min(1,Math.max(0,h[k]+.6*(h[k]-b[k])))}
   if($('#soft').checked){const t=h.slice();for(let y=1;y<gh-1;y++)for(let x=1;x<gw-1;x++){let s=0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)s+=t[(y+dy)*gw+x+dx]*(dx||dy?1:4);h[y*gw+x]=s/12}}
-  for(let k=0;k<h.length;k++)h[k]=tmin+(tmax-tmin)*h[k];
+  const span=tmax-tmin,bmin=Math.exp(-KT*span);for(let k=0;k<h.length;k++)h[k]=tmin+(-Math.log(bmin+(1-h[k])*(1-bmin))/KT);
   for(let x=0;x<gw;x++){h[x]=h[(gh-1)*gw+x]=tmax}for(let y=0;y<gh;y++){h[y*gw]=h[y*gw+gw-1]=tmax}
   return{h,gw,gh,res,wmm,hmm:(gh-1)*res,tmin,tmax}}
 function stl(m){const{h,gw,gh,res}=m,cols=gw-1,rows=gh-1,nb=2*(cols+rows),nt=2*cols*rows+2*nb+nb,buf=new ArrayBuffer(84+nt*50),dv=new DataView(buf);
@@ -880,11 +898,8 @@ const lit=$('#lit');let LM=null,lt=null;
 function schedLitho(){clearTimeout(lt);lt=setTimeout(buildLitho,250)}
 function buildLitho(){
   LM=heightMap();const{h,gw,gh,tmin,tmax}=LM;lit.width=gw;lit.height=gh;const x=lit.getContext('2d'),id=x.createImageData(gw,gh);
-  for(let k=0;k<gw*gh;k++){const t=Math.exp(-1.25*(h[k]-tmin));id.data[k*4]=Math.min(255,18+255*t);id.data[k*4+1]=Math.min(255,12+232*t);id.data[k*4+2]=Math.min(255,8+190*t);id.data[k*4+3]=255}
+  for(let k=0;k<gw*gh;k++){const t=Math.exp(-KT*(h[k]-tmin));id.data[k*4]=Math.min(255,18+255*t);id.data[k*4+1]=Math.min(255,12+232*t);id.data[k*4+2]=Math.min(255,8+190*t);id.data[k*4+3]=255}
   x.putImageData(id,0,0);
-  const nt=2*(gw-1)*(gh-1)+6*((gw-1)+(gh-1));
-  $('#stats').innerHTML=`<b>${LM.wmm.toFixed(0)} × ${LM.hmm.toFixed(0)} mm</b>, ${tmin}–${tmax} mm thick<br>${nt.toLocaleString()} triangles, about ${(nt*50/1048576).toFixed(1)} MB`;
-  if(!S.photos.some(Boolean))$('#stats').innerHTML+='<br>Add photos first to see silhouettes.';
   show3D(LM)}
 ['#mode','#incSt','#incDr','#incCap','#soft','#wmm','#res','#tmin','#tmax'].forEach(s=>$(s).addEventListener('change',schedLitho));
 $('#saveStl').addEventListener('click',()=>{if(!LM)buildLitho();saveFile('snow-booth-lithophane.stl',stl(LM))});
@@ -932,10 +947,14 @@ const GOBJ={
   g.add(M3(T,new T.BoxGeometry(1.54,1.22,.25),gm,0,.6));g.add(M3(T,new T.BoxGeometry(.25,1.22,1.54),gm,0,.6));
   [0,1,2,3].forEach(i=>{const arm=new T.Group(),tilt=new T.Group(),lp=M3(T,new T.TorusGeometry(.24,.065,10,20),gm,.27,0,0,1,1,.7);lp.rotation.x=Math.PI/2;tilt.add(lp);tilt.rotation.z=.5;arm.add(tilt);arm.rotation.y=i*Math.PI/2+Math.PI/4;arm.position.y=1.24;g.add(arm)});
   g.add(M3(T,new T.SphereGeometry(.14,12,10),gm,0,1.27));return g}},
- cane:{n:'Candy cane',make(T){const g=new T.Group(),path=new T.CurvePath();path.add(new T.LineCurve3(new T.Vector3(0,.17,0),new T.Vector3(0,2.6,0)));
-  path.add(new T.CatmullRomCurve3([new T.Vector3(0,2.6,0),new T.Vector3(0,3.1,0),new T.Vector3(.35,3.35,0),new T.Vector3(.7,3.1,0),new T.Vector3(.75,2.7,0)]));
-  const mat=new T.MeshStandardMaterial({map:stripeTex(T),roughness:.35});g.add(new T.Mesh(new T.TubeGeometry(path,64,.17,12,false),mat));
-  const cap=gmat(T,0xffffff,{roughness:.35});g.add(M3(T,new T.SphereGeometry(.17,12,10),cap,0,.17));g.add(M3(T,new T.SphereGeometry(.17,12,10),gmat(T,0xd42a2a,{roughness:.35}),.75,2.7));return g}},
+ candle:{n:'Candle',make(T){const g=new T.Group(),gold=gmat(T,0xe0b040,{metalness:.55,roughness:.3}),wax=gmat(T,0xc8102e,{roughness:.55}),lf=gmat(T,0x1f7a4d,{roughness:.6}),be=gmat(T,0xd42a2a,{roughness:.35});
+  g.add(M3(T,new T.CylinderGeometry(.78,.82,.14,40),gold,0,.07));g.add(M3(T,new T.CylinderGeometry(.42,.48,.16,32),gold,0,.22));
+  g.add(M3(T,new T.CylinderGeometry(.3,.3,1.9,32),wax,0,1.25));g.add(M3(T,new T.CylinderGeometry(.3,.3,.04,32),gmat(T,0xe23a4a,{roughness:.4}),0,2.21));
+  [[.3,0],[-.15,.26],[-.15,-.26]].forEach(([x,z],i)=>g.add(M3(T,new T.CylinderGeometry(.06,.06,.5+i*.15,10),wax,x*.97,2.2-(.25+i*.075),z*.97)));
+  g.add(M3(T,new T.CylinderGeometry(.022,.022,.16,8),gmat(T,0x222222),0,2.3));
+  g.add(M3(T,new T.ConeGeometry(.13,.46,20),gmat(T,0xffa630,{emissive:0xff7a00,emissiveIntensity:1.2,roughness:.3}),0,2.58));g.add(M3(T,new T.ConeGeometry(.065,.24,16),gmat(T,0xfff6c0,{emissive:0xfff0a0,emissiveIntensity:1.4}),0,2.5));
+  [[.52,.18,.5],[.5,-.24,-.6],[-.5,.3,2.6],[-.55,-.2,3.4]].forEach(([x,z,ry])=>{const l=M3(T,new T.SphereGeometry(.24,16,10),lf,x,.15,z,1,.22,.45);l.rotation.y=ry;g.add(l)});
+  [[.62,0],[.56,.1],[-.6,.05]].forEach(([x,z])=>g.add(M3(T,new T.SphereGeometry(.07,10,8),be,x,.16,z)));return g}},
  house:{n:'Gingerbread house',make(T){const g=new T.Group(),gb=gmat(T,0xb26b34,{roughness:.85}),rf=gmat(T,0x9c5a2a,{roughness:.85}),ic=gmat(T,0xffffff,{roughness:.9}),W=2,D=1.7,WH=1.25,PH=2.15,t=.14;
   const sh=new T.Shape();sh.moveTo(-W/2,0);sh.lineTo(W/2,0);sh.lineTo(W/2,WH);sh.lineTo(0,PH);sh.lineTo(-W/2,WH);sh.closePath();
   const body=new T.Mesh(new T.ExtrudeGeometry(sh,{depth:D,bevelEnabled:false}),gb);body.position.z=-D/2;g.add(body);
