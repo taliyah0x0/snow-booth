@@ -280,7 +280,7 @@ summary{cursor:pointer;color:var(--ink);font-weight:700;min-height:32px}
     <label class="btn ghost">Add your own image<input id="gImg" type="file" accept="image/*" hidden></label>
     <label class="lbl">Caption on the base<input type="text" id="gcap" maxlength="30"></label>
     <div class="sub"><p class="small" style="margin:0">Base colour</p><div class="swatches" id="gcols"></div></div>
-    <div class="row"><button id="gSave">Save image</button><button id="gVid">Save video</button></div>
+    <div class="row"><button id="gSave">Save image</button><button id="gVid">Save video</button><button id="gGif">Save GIF</button></div>
     <button class="ghost" id="gClear">Clear decorations</button>
     <button class="red" id="gPrint">Print in 3D</button>
   </div>
@@ -1092,7 +1092,8 @@ function gLoop(){if(!G.ready)return;requestAnimationFrame(gLoop);if($('#v-globe'
     pos[i]+=vel[i]+Math.sin(now*1.3+k)*.003;pos[i+1]+=vel[i+1];pos[i+2]+=vel[i+2]+Math.cos(now*1.1+k*1.7)*.003;
     const d2=pos[i]*pos[i]+pos[i+1]*pos[i+1]+pos[i+2]*pos[i+2];if(d2>R*R){const f=R/Math.sqrt(d2);pos[i]*=f;pos[i+1]*=f;pos[i+2]*=f;vel[i]*=-.3;vel[i+1]*=-.3;vel[i+2]*=-.3}
     if(pos[i+1]<FLOOR+.1){if(sh){pos[i+1]=FLOOR+.12;vel[i+1]=Math.abs(vel[i+1])*.6}else G.spawn(k,true)}}
-  G.flakes.geometry.attributes.position.needsUpdate=true;r.render(sc,cam)}
+  G.flakes.geometry.attributes.position.needsUpdate=true;r.render(sc,cam);
+  const gf=G.rec&&G.rec.gif;if(gf){const t=performance.now();if(t-gf.last>=80){gf.last=t;gf.cx.drawImage(r.domElement,0,0,gf.w,gf.h);gf.frames.push(gf.cx.getImageData(0,0,gf.w,gf.h).data);gf.ts.push(t)}}}
 $('#gpal').innerHTML=Object.entries(GOBJ).map(([k,o])=>`<button data-g="${k}" aria-label="Add ${o.n}"><img alt=""><span>${o.n}</span></button>`).join('');
 /* drag a decoration from the shelf into the globe, or tap it to drop it in */
 {let pd=null;const ghost=$('#gghost');
@@ -1110,13 +1111,38 @@ const GCOLS=['#7f0c1e','#0f5a3e','#13203f','#c9a14a','#f1ece2','#5b3a22'];
 $('#gcols').innerHTML=GCOLS.map(c=>`<button style="background:${c}" data-gc="${c}" aria-label="Base colour ${c}" aria-pressed="${c===G.baseCol}"></button>`).join('');
 $$('#gcols button').forEach(b=>b.addEventListener('click',()=>{G.baseCol=b.dataset.gc;$$('#gcols button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));if(G.ready){G.base.material.color.set(G.baseCol);gPlaque()}}));
 $('#gSave').addEventListener('click',()=>{if(!G.ready)return;Object.values(G.H).forEach(s=>s.visible=false);G.ring.visible=false;gBg(true);G.r.render(G.sc,G.cam);G.r.domElement.toBlob(b=>{gBg(false);saveFile('snow-globe.png',b);gSelect(G.sel)})});
+/* the 5 s animation shared by video and GIF: turn for 1 s, shake, keep turning, whole globe in frame */
+function recStart(){const vfov=G.cam.fov*Math.PI/180,hfov=2*Math.atan(Math.tan(vfov/2)*G.cam.aspect);G.rec={t0:performance.now(),th0:G.th,dist:G.dist,ph:G.ph,shook:false,keep:G.sel};G.ph=1.22;G.dist=14.2/Math.sin(Math.min(vfov,hfov)/2);gSelect(null);gBg(true)}
+function recEnd(){const r=G.rec;G.dist=r.dist;G.ph=r.ph;G.rec=null;gBg(false);if(r.keep&&G.objs.includes(r.keep))gSelect(r.keep)}
 $('#gVid').addEventListener('click',()=>{if(!G.ready||G.rec)return;const cv=G.r.domElement;if(!cv.captureStream||!window.MediaRecorder){toast("This browser can't record video.");return}
   const type=['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm'].find(t=>MediaRecorder.isTypeSupported(t))||'',ext=type.includes('mp4')?'mp4':'webm';
-  const stream=cv.captureStream(30),rec=new MediaRecorder(stream,type?{mimeType:type,videoBitsPerSecond:6e6}:{}),chunks=[],btn=$('#gVid'),keep=G.sel;rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
-  btn.disabled=true;btn.textContent='Recording…';gSelect(null);gBg(true);
-  rec.onstop=()=>{G.dist=G.rec.dist;G.ph=G.rec.ph;G.rec=null;gBg(false);btn.disabled=false;btn.textContent='Save video';stream.getTracks().forEach(t=>t.stop());if(keep&&G.objs.includes(keep))gSelect(keep);saveFile('snow-globe.'+ext,new Blob(chunks,{type:type||'video/webm'}))};
-  const vfov=G.cam.fov*Math.PI/180,hfov=2*Math.atan(Math.tan(vfov/2)*G.cam.aspect);G.rec={t0:performance.now(),th0:G.th,dist:G.dist,ph:G.ph,shook:false};G.ph=1.22;G.dist=14.2/Math.sin(Math.min(vfov,hfov)/2)
-  rec.start();setTimeout(()=>rec.stop(),5200)});
+  const stream=cv.captureStream(30),rec=new MediaRecorder(stream,type?{mimeType:type,videoBitsPerSecond:6e6}:{}),chunks=[],btn=$('#gVid');rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+  btn.disabled=true;$('#gGif').disabled=true;btn.textContent='Recording…';
+  rec.onstop=()=>{recEnd();btn.disabled=false;$('#gGif').disabled=false;btn.textContent='Save video';stream.getTracks().forEach(t=>t.stop());saveFile('snow-globe.'+ext,new Blob(chunks,{type:type||'video/webm'}))};
+  recStart();rec.start();setTimeout(()=>rec.stop(),5200)});
+/* ---------- GIF: frames captured during the same animation, one shared 256-colour palette, LZW-encoded here ---------- */
+function gifPalette(frames,n){const smp=[];for(let f=0;f<frames.length;f+=Math.max(1,Math.floor(frames.length/12))){const d=frames[f];for(let i=0;i<d.length;i+=4*7)smp.push(d[i],d[i+1],d[i+2])}
+  const N=smp.length/3;let boxes=[Array.from({length:N},(_,i)=>i)];const rng=b=>{let mn=[255,255,255],mx=[0,0,0];b.forEach(i=>{for(let c=0;c<3;c++){const v=smp[i*3+c];if(v<mn[c])mn[c]=v;if(v>mx[c])mx[c]=v}});const r=mx.map((v,c)=>v-mn[c]);const ch=r.indexOf(Math.max(...r));return{ch,r:r[ch]}};
+  while(boxes.length<n){let bi=-1,best=0;boxes.forEach((b,i)=>{if(b.length<2)return;const{r}=rng(b);const sc=r*Math.sqrt(b.length);if(sc>best){best=sc;bi=i}});if(bi<0)break;const b=boxes[bi],{ch}=rng(b);b.sort((p,q)=>smp[p*3+ch]-smp[q*3+ch]);boxes.splice(bi,1,b.slice(0,b.length>>1),b.slice(b.length>>1))}
+  return boxes.map(b=>{let r=0,g=0,bl=0;b.forEach(i=>{r+=smp[i*3];g+=smp[i*3+1];bl+=smp[i*3+2]});const k=b.length||1;return[Math.round(r/k),Math.round(g/k),Math.round(bl/k)]})}
+function gifEncode(frames,w,h,pal,delays){let buf=new Uint8Array(1<<20),n=0;const B=v=>{if(n>=buf.length){const nb=new Uint8Array(buf.length*2);nb.set(buf);buf=nb}buf[n++]=v},W=v=>{B(v&255);B(v>>8&255)},str=t=>{for(const c of t)B(c.charCodeAt(0))};
+  str('GIF89a');W(w);W(h);B(0xF7);B(0);B(0);for(let i=0;i<256;i++){const c=pal[i]||[0,0,0];B(c[0]);B(c[1]);B(c[2])}
+  B(0x21);B(0xFF);B(11);str('NETSCAPE2.0');B(3);B(1);W(0);B(0);
+  const lut=new Int16Array(32768).fill(-1),near=(r,g,b)=>{const k=(r>>3)<<10|(g>>3)<<5|(b>>3);let v=lut[k];if(v<0){let bd=1e9;for(let i=0;i<pal.length;i++){const p=pal[i],d=(p[0]-r)**2+(p[1]-g)**2+(p[2]-b)**2;if(d<bd){bd=d;v=i}}lut[k]=v}return v};
+  frames.forEach((d,fi)=>{B(0x21);B(0xF9);B(4);B(0);W(delays[fi]);B(0);B(0);B(0x2C);W(0);W(0);W(w);W(h);B(0);
+    const px=new Uint8Array(w*h);for(let i=0,j=0;i<px.length;i++,j+=4)px[i]=near(d[j],d[j+1],d[j+2]);
+    const min=8,clear=256,eoi=257;let size=min+1,next=eoi+1,tab=new Map(),cur=0,bits=0,blk=[];
+    const emit=c=>{cur|=c<<bits;bits+=size;while(bits>=8){blk.push(cur&255);cur>>>=8;bits-=8;if(blk.length===255){B(255);blk.forEach(B);blk=[]}}};
+    B(min);emit(clear);let ib=px[0];
+    for(let i=1;i<px.length;i++){const k=px[i],key=ib<<8|k,c=tab.get(key);if(c!==undefined){ib=c;continue}
+      emit(ib);if(next===4096){emit(clear);next=eoi+1;size=min+1;tab=new Map()}else{if(next>=(1<<size))size++;tab.set(key,next++)}ib=k}
+    emit(ib);emit(eoi);if(bits>0)blk.push(cur&255);if(blk.length){B(blk.length);blk.forEach(B)}B(0)});
+  B(0x3B);return buf.slice(0,n)}
+$('#gGif').addEventListener('click',()=>{if(!G.ready||G.rec)return;const btn=$('#gGif'),src=G.r.domElement,w=Math.min(420,src.width),h=Math.round(w*src.height/src.width),c=mk(w,h);
+  btn.disabled=true;$('#gVid').disabled=true;btn.textContent='Recording…';recStart();G.rec.gif={frames:[],ts:[],last:0,w,h,cx:c.getContext('2d',{willReadFrequently:true})};
+  setTimeout(async()=>{const frames=G.rec.gif.frames,ts=G.rec.gif.ts;recEnd();btn.textContent='Making GIF…';await sleep(30);
+    try{const pal=gifPalette(frames,256),delays=ts.map((t,i)=>Math.max(2,Math.round(((i<ts.length-1?ts[i+1]:t+80)-t)/10))),gif=gifEncode(frames,w,h,pal,delays);saveFile('snow-globe.gif',new Blob([gif],{type:'image/gif'}))}catch(e){toast("Couldn't make the GIF.")}
+    btn.disabled=false;$('#gVid').disabled=false;btn.textContent='Save GIF'},5200)});
 $('#gPrint').addEventListener('click',()=>{setPM('globe');go('print')});
 
 /* ---------- printing the snow globe: base + decorations + arc + hook + paper slots, and a true-size paper sheet ---------- */
